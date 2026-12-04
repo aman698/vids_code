@@ -2,6 +2,14 @@
 #include <SPI.h>
 #include <nRF24L01.h>
 #include <RF24.h>
+#include <SoftwareSerial.h>
+
+#define SOFT_RX 2    // Arduino receives on D2
+#define SOFT_TX 3    // Arduino transmits on D3
+
+#define LAN_BAUD 115200   // LAN module (D2/D3) ka baud rate
+
+SoftwareSerial mySerial(SOFT_RX, SOFT_TX);
 
 RF24 radio(9, 10);
 
@@ -82,11 +90,11 @@ void clearBuffer()
 // Prints: |TAG|NAME|   e.g. |ACK|S1|  |CONN|S2|
 void printStatus(const char *tag, const char *name)
 {
-  Serial.print('|');
-  Serial.print(tag);
-  Serial.print('|');
-  Serial.print(name);
-  Serial.println('|');
+  mySerial.print('|');
+  mySerial.print(tag);
+  mySerial.print('|');
+  mySerial.print(name);
+  mySerial.println('|');
 }
 
 // Ek slave ko packet bhejo.
@@ -159,9 +167,9 @@ void pingSlaves()
     if (MODE == MODE_PING_TEST)
     {
       // Prints: |PING|S1|OK|  ya  |PING|S1|FAIL|
-      Serial.print("|PING|");
-      Serial.print(slaves[i].name);
-      Serial.println(ok ? "|OK|" : "|FAIL|");
+      mySerial.print("|PING|");
+      mySerial.print(slaves[i].name);
+      mySerial.println(ok ? "|OK|" : "|FAIL|");
     }
 
     updateStatus(i, ok);
@@ -188,7 +196,7 @@ void sendCommand(int cmd)
     }
   }
 
-  Serial.println(anyAck ? "|TX|OK|" : "|TX|FAIL|");
+  mySerial.println(anyAck ? "|TX|OK|" : "|TX|FAIL|");
 
   for (byte i = 0; i < SLAVE_COUNT; i++)
   {
@@ -208,11 +216,11 @@ void sendCommand(int cmd)
 }
 
 // ==================================================
-void readSerialCommand()
+void readmySerialCommand()
 {
-  while (Serial.available())
+  while (mySerial.available())
   {
-    char c = Serial.read();
+    char c = mySerial.read();
 
     if (c == '\r' || c == '\n' || c == '\0')
     {
@@ -227,19 +235,19 @@ void readSerialCommand()
 
     if (strstr(rxBuf, "|C|6|"))
     {
-      Serial.println("|CMD|ON|");
+      mySerial.println("|CMD|ON|");
       sendCommand(1);
       clearBuffer();
     }
     else if (strstr(rxBuf, "|C|5|"))
     {
-      Serial.println("|CMD|OFF|");
+      mySerial.println("|CMD|OFF|");
       sendCommand(2);
       clearBuffer();
     }
     else if (strstr(rxBuf, "|C|4|12|"))
     {
-      Serial.println("|CMD|TIMER|");
+      mySerial.println("|CMD|TIMER|");
       sendCommand(3);
       clearBuffer();
     }
@@ -254,13 +262,13 @@ void readSerialCommand()
 // ==================================================
 void setup()
 {
-  Serial.begin(115200);
+  mySerial.begin(LAN_BAUD);
 
   delay(2000);
 
   if (!radio.begin())
   {
-    Serial.println("|NRF|ERROR|");
+    mySerial.println("|NRF|ERROR|");
 
     while (1);
   }
@@ -284,11 +292,11 @@ void setup()
 
   clearBuffer();
 
-  Serial.println("|MASTER|READY|");
+  mySerial.println("|MASTER|READY|");
 
   if (MODE == MODE_PING_TEST)
   {
-    Serial.println("|PING|TEST|MODE|");
+    mySerial.println("|PING|TEST|MODE|");
   }
 }
 
@@ -297,7 +305,7 @@ void loop()
 {
   if (MODE != MODE_PING_TEST)
   {
-    readSerialCommand();
+    readmySerialCommand();
   }
 
   // Har PING_INTERVAL_MS pe slaves check karo (MODE_COMMAND mein ping band)
