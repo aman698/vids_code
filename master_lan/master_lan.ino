@@ -5,9 +5,15 @@
 
 RF24 radio(9, 10);
 
-// 1 = sirf ping test: commands band, har ping ka result print hoga
-// 0 = normal mode: commands chalenge, sirf CONN/DISC print hoga
-#define PING_TEST_MODE   1
+// ================= MODE =================
+// MODE_PING_TEST    = sirf ping test: commands band, har ping ka result print hoga
+// MODE_COMMAND      = sirf command: ping bilkul band
+// MODE_COMMAND_PING = command + background ping (sirf CONN/DISC print hoga)
+#define MODE_PING_TEST     1
+#define MODE_COMMAND       2
+#define MODE_COMMAND_PING  3
+
+#define MODE  MODE_COMMAND
 
 // Timing (milliseconds)
 #define SEND_ATTEMPTS    5     // command fail hone pe kitni baar try karna hai
@@ -150,7 +156,7 @@ void pingSlaves()
 
     bool ok = sendToSlave(i, CMD_PING, PING_ATTEMPTS);
 
-    if (PING_TEST_MODE)
+    if (MODE == MODE_PING_TEST)
     {
       // Prints: |PING|S1|OK|  ya  |PING|S1|FAIL|
       Serial.print("|PING|");
@@ -189,9 +195,13 @@ void sendCommand(int cmd)
     printStatus(ack[i] ? "ACK" : "MISS", slaves[i].name);
   }
 
-  for (byte i = 0; i < SLAVE_COUNT; i++)
+  // CONN/DISC sirf tab jab background ping bhi chal raha ho
+  if (MODE == MODE_COMMAND_PING)
   {
-    updateStatus(i, ack[i]);
+    for (byte i = 0; i < SLAVE_COUNT; i++)
+    {
+      updateStatus(i, ack[i]);
+    }
   }
 
   delay(CMD_COOLDOWN_MS);
@@ -276,7 +286,7 @@ void setup()
 
   Serial.println("|MASTER|READY|");
 
-  if (PING_TEST_MODE)
+  if (MODE == MODE_PING_TEST)
   {
     Serial.println("|PING|TEST|MODE|");
   }
@@ -285,13 +295,13 @@ void setup()
 // ==================================================
 void loop()
 {
-  if (!PING_TEST_MODE)
+  if (MODE != MODE_PING_TEST)
   {
     readSerialCommand();
   }
 
-  // Har PING_INTERVAL_MS pe slaves check karo
-  if (millis() - lastPingTime >= PING_INTERVAL_MS)
+  // Har PING_INTERVAL_MS pe slaves check karo (MODE_COMMAND mein ping band)
+  if (MODE != MODE_COMMAND && millis() - lastPingTime >= PING_INTERVAL_MS)
   {
     lastPingTime = millis();
     pingSlaves();

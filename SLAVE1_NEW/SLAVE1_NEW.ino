@@ -8,6 +8,15 @@ RF24 radio(9,10);
 #define RELAY1_PIN 5
 #define RELAY2_PIN 6
 
+// Relay module ka type:
+// 0 = HIGH dene pe relay ON hota hai  (startup pe pin LOW = relay OFF)
+// 1 = LOW dene pe relay ON hota hai   (startup pe pin HIGH = relay OFF)
+// Relay ulta chale (ON command pe OFF ho) to bas ye number badal do
+#define RELAY_ACTIVE_LOW 0
+
+#define RELAY_ON  (RELAY_ACTIVE_LOW ? LOW : HIGH)
+#define RELAY_OFF (RELAY_ACTIVE_LOW ? HIGH : LOW)
+
 // STAR: Slave-1 sirf apna address sunta hai
 const uint64_t MASTER_TO_S1 = 0xE3E4E5E6E7E8LL;
 
@@ -26,7 +35,7 @@ struct Packet
 Packet pkt;
 
 bool blinkActive = false;
-bool relayState = false;
+bool relayOn = false;   // blink ke time relay abhi ON hai ya nahi
 
 unsigned long blinkStart = 0;
 unsigned long lastBlink = 0;
@@ -37,8 +46,8 @@ void handleCommand(int cmd)
   {
     blinkActive = false;
 
-    digitalWrite(RELAY1_PIN,LOW);
-    digitalWrite(RELAY2_PIN,LOW);
+    digitalWrite(RELAY1_PIN, RELAY_ON);
+    digitalWrite(RELAY2_PIN, RELAY_ON);
 
     Serial.println("Relay ON");
   }
@@ -47,8 +56,8 @@ void handleCommand(int cmd)
   {
     blinkActive = false;
 
-    digitalWrite(RELAY1_PIN,HIGH);
-    digitalWrite(RELAY2_PIN,HIGH);
+    digitalWrite(RELAY1_PIN, RELAY_OFF);
+    digitalWrite(RELAY2_PIN, RELAY_OFF);
 
     Serial.println("Relay OFF");
   }
@@ -60,10 +69,10 @@ void handleCommand(int cmd)
     blinkStart = millis();
     lastBlink = millis();
 
-    relayState = true;
+    relayOn = false;   // blink OFF se shuru
 
-    digitalWrite(RELAY1_PIN,HIGH);
-    digitalWrite(RELAY2_PIN,HIGH);
+    digitalWrite(RELAY1_PIN, RELAY_OFF);
+    digitalWrite(RELAY2_PIN, RELAY_OFF);
 
     Serial.println("Timer Blink Start");
   }
@@ -73,12 +82,12 @@ void setup()
 {
   Serial.begin(115200);
 
+  // Relay OFF at startup (pehle OFF level, phir OUTPUT, taaki start pe relay click na kare)
+  digitalWrite(RELAY1_PIN, RELAY_OFF);
+  digitalWrite(RELAY2_PIN, RELAY_OFF);
+
   pinMode(RELAY1_PIN, OUTPUT);
   pinMode(RELAY2_PIN, OUTPUT);
-
-  // Relay OFF at startup
-  digitalWrite(RELAY1_PIN, HIGH);
-  digitalWrite(RELAY2_PIN, HIGH);
 
   if (!radio.begin())
   {
@@ -148,18 +157,18 @@ void loop()
     {
       lastBlink = millis();
 
-      relayState = !relayState;
+      relayOn = !relayOn;
 
-      digitalWrite(RELAY1_PIN, relayState);
-      digitalWrite(RELAY2_PIN, relayState);
+      digitalWrite(RELAY1_PIN, relayOn ? RELAY_ON : RELAY_OFF);
+      digitalWrite(RELAY2_PIN, relayOn ? RELAY_ON : RELAY_OFF);
     }
 
     if (millis() - blinkStart >= 12000)
     {
       blinkActive = false;
 
-      digitalWrite(RELAY1_PIN, HIGH);
-      digitalWrite(RELAY2_PIN, HIGH);
+      digitalWrite(RELAY1_PIN, RELAY_OFF);
+      digitalWrite(RELAY2_PIN, RELAY_OFF);
 
       Serial.println("Blink Complete");
     }
