@@ -8,7 +8,8 @@ RF24 radio(9,10);
 #define RELAY1_PIN 5
 #define RELAY2_PIN 6
 
-const uint64_t S1_TO_S2 = 0xB3B4B5B6B7B8;
+// STAR: Slave-2 sirf apna address sunta hai (direct master se)
+const uint64_t MASTER_TO_S2 = 0xB3B4B5B6B7B8LL;
 
 struct Packet
 {
@@ -23,31 +24,6 @@ bool relayState = false;
 
 unsigned long blinkStart = 0;
 unsigned long lastBlink = 0;
-
-void sendACK()
-{
-  Packet ack;
-
-  ack.cmd = 99;
-  ack.source = 2;
-
-  radio.stopListening();
-
-  radio.openWritingPipe(S1_TO_S2);
-
-  radio.flush_tx();
-
-  bool ok = radio.write(&ack, sizeof(ack));
-  if(!ok){
-    Serial.println("ACK FAIL");
-  }
-
-  delay(5);
-
-  radio.openReadingPipe(0, S1_TO_S2);
-
-  radio.startListening();
-}
 
 void handleCommand(int cmd)
 {
@@ -86,6 +62,7 @@ void handleCommand(int cmd)
     Serial.println("Blink Start");
   }
 }
+
 void setup()
 {
   Serial.begin(115200);
@@ -93,6 +70,7 @@ void setup()
   pinMode(RELAY1_PIN, OUTPUT);
   pinMode(RELAY2_PIN, OUTPUT);
 
+  // Relay OFF at startup
   digitalWrite(RELAY1_PIN, HIGH);
   digitalWrite(RELAY2_PIN, HIGH);
 
@@ -107,7 +85,6 @@ void setup()
 
   radio.powerUp();
   delay(10);
-
   radio.flush_tx();
   radio.flush_rx();
 
@@ -119,32 +96,25 @@ void setup()
   radio.setPALevel(RF24_PA_HIGH);
   radio.setRetries(15, 15);
 
-  radio.openReadingPipe(0, S1_TO_S2);
+  radio.openReadingPipe(1, MASTER_TO_S2);
 
   radio.startListening();
+
+  delay(50);   // radio settle hone do
 
   Serial.println("SLAVE2 READY");
 }
 
-
 void loop()
 {
-  if (radio.available())
+  // ACK master ko NRF24 hardware khud bhejta hai (auto-ACK)
+  while (radio.available())
   {
     radio.read(&pkt, sizeof(pkt));
-    radio.flush_rx();
 
-    Serial.println("CMD FROM SLAVE1");
+    Serial.println("CMD FROM MASTER");
 
     handleCommand(pkt.cmd);
-
-    delay(50);
-
-    sendACK();
-
-    // Ensure radio returns to RX mode
-    radio.openReadingPipe(0, S1_TO_S2);
-    radio.startListening();
   }
 
   if (blinkActive)

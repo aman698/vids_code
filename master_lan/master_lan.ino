@@ -2,21 +2,18 @@
 #include <SPI.h>
 #include <nRF24L01.h>
 #include <RF24.h>
-#include <SoftwareSerial.h>
-
-#define SOFT_RX 2    // Arduino receives on D2
-#define SOFT_TX 3    // Arduino transmits on D3
-
-SoftwareSerial mySerial(SOFT_RX, SOFT_TX);
-#define BTN_ON     6
-#define BTN_OFF    4
-#define BTN_TIMER  5
 
 RF24 radio(9, 10);
 
-// NRF24 Addresses
-const uint64_t MASTER_TO_S1  = 0xE6E6E6E6E6E6LL;
-const uint64_t ACK_TO_MASTER = 0xA1A2A3A4A5A6LL;
+// Timing (milliseconds)
+#define SEND_ATTEMPTS    3     // ek slave ko fail hone pe kitni baar try karna hai
+#define RETRY_GAP_MS     20    // fail hone ke baad next try se pehle wait
+#define SLAVE_GAP_MS     10    // S1 aur S2 ko bhejne ke beech gap
+#define CMD_COOLDOWN_MS  100   // ek command poori hone ke baad agli se pehle gap
+
+// NRF24 Addresses (STAR: har slave ka apna address)
+const uint64_t MASTER_TO_S1 = 0xE6E6E6E6E6E6LL;
+const uint64_t MASTER_TO_S2 = 0xB3B4B5B6B7B8LL;
 
 struct Packet
 {
@@ -25,7 +22,6 @@ struct Packet
 };
 
 Packet txPacket;
-Packet rxPacket;
 
 char rxBuf[50];
 byte indexPos = 0;
@@ -37,52 +33,25 @@ void clearBuffer()
   indexPos = 0;
 }
 
-void waitForACKs()
+// Ek slave ko packet bhejo.
+// true = slave ne receive kiya (NRF24 hardware auto-ACK)
+bool sendToSlave(uint64_t address)
 {
-  bool ackS1 = false;
-  bool ackS2 = false;
+  radio.openWritingPipe(address);
 
-  radio.flush_rx();
-  radio.startListening();
-
-  unsigned long startTime = millis();
-
-  while (millis() - startTime < 3000)
+  for (byte attempt = 0; attempt < SEND_ATTEMPTS; attempt++)
   {
-    while (radio.available())
+    radio.flush_tx();
+
+    if (radio.write(&txPacket, sizeof(txPacket)))
     {
-      radio.read(&rxPacket, sizeof(rxPacket));
-
-      if (rxPacket.source == 1)
-      {
-        ackS1 = true;
-        mySerial.println("|ACK|S1|");
-      }
-
-      if (rxPacket.source == 2)
-      {
-        ackS2 = true;
-        mySerial.println("|ACK|S2|");
-      }
+      return true;
     }
 
-    if (ackS1 && ackS2)
-    {
-      break;
-    }
+    delay(RETRY_GAP_MS);
   }
 
-  radio.stopListening();
-
-  if (!ackS1)
-  {
-    mySerial.println("|MISS|S1|");
-  }
-
-  if (!ackS2)
-  {
-    mySerial.println("|MISS|S2|");
-  }
+  return false;
 }
 
 void sendCommand(int cmd)
@@ -90,37 +59,25 @@ void sendCommand(int cmd)
   txPacket.cmd = cmd;
   txPacket.source = 0;
 
-  radio.stopListening();
+  bool ackS1 = sendToSlave(MASTER_TO_S1);
 
-  radio.flush_tx();
+  delay(SLAVE_GAP_MS);
 
-  bool ok = radio.write(&txPacket, sizeof(txPacket));
+  bool ackS2 = sendToSlave(MASTER_TO_S2);
 
-  if (ok)
-  {
-    mySerial.println("|TX|OK|");
-    waitForACKs();
-  }
-  else
-  {
-    mySerial.println("|TX|FAIL|");
+  Serial.println((ackS1 || ackS2) ? "|TX|OK|" : "|TX|FAIL|");
+  Serial.println(ackS1 ? "|ACK|S1|" : "|MISS|S1|");
+  Serial.println(ackS2 ? "|ACK|S2|" : "|MISS|S2|");
 
-    radio.flush_tx();
-  }
+  delay(CMD_COOLDOWN_MS);
 }
 
 // ==================================================
-void processCommand(int cmd)
+void readSerialCommand()
 {
-  sendCommand(cmd);
-}
-
-// ==================================================
-void readmySerialCommand()
-{
-  while (mySerial.available())
+  while (Serial.available())
   {
-    char c = mySerial.read();
+    char c = Serial.read();
 
     if (c == '\r' || c == '\n' || c == '\0')
     {
@@ -135,20 +92,20 @@ void readmySerialCommand()
 
     if (strstr(rxBuf, "|C|6|"))
     {
-      mySerial.println("|CMD|ON|");
-      processCommand(1);
+      Serial.println("|CMD|ON|");
+      sendCommand(1);
       clearBuffer();
     }
     else if (strstr(rxBuf, "|C|5|"))
     {
-      mySerial.println("|CMD|OFF|");
-      processCommand(2);
+      Serial.println("|CMD|OFF|");
+      sendCommand(2);
       clearBuffer();
     }
     else if (strstr(rxBuf, "|C|4|12|"))
     {
-      mySerial.println("|CMD|TIMER|");
-      processCommand(3);
+      Serial.println("|CMD|TIMER|");
+      sendCommand(3);
       clearBuffer();
     }
 
@@ -162,17 +119,13 @@ void readmySerialCommand()
 // ==================================================
 void setup()
 {
-  pinMode(BTN_ON, INPUT_PULLUP);
-  pinMode(BTN_OFF, INPUT_PULLUP);
-  pinMode(BTN_TIMER, INPUT_PULLUP);
-
-  mySerial.begin(115200);
+  Serial.begin(115200);
 
   delay(2000);
 
   if (!radio.begin())
   {
-    mySerial.println("|NRF|ERROR|");
+    Serial.println("|NRF|ERROR|");
 
     while (1);
   }
@@ -184,42 +137,23 @@ void setup()
   radio.enableDynamicPayloads();
   radio.setAutoAck(true);
 
-
   radio.setChannel(108);
   radio.setDataRate(RF24_250KBPS);
   radio.setPALevel(RF24_PA_HIGH);
   radio.setRetries(15, 15);
 
-  radio.openWritingPipe(MASTER_TO_S1);
-  radio.openReadingPipe(0, ACK_TO_MASTER);
-
+  // Master sirf bhejta hai, isliye hamesha TX mode
   radio.stopListening();
+
+  delay(50);   // radio settle hone do
 
   clearBuffer();
 
-  mySerial.println("|MASTER|READY|");
+  Serial.println("|MASTER|READY|");
 }
 
 // ==================================================
 void loop()
 {
-  if (digitalRead(BTN_ON) == LOW)
-  {
-    processCommand(1);
-    delay(300);
-  }
-
-  if (digitalRead(BTN_OFF) == LOW)
-  {
-    processCommand(2);
-    delay(300);
-  }
-
-  if (digitalRead(BTN_TIMER) == LOW)
-  {
-    processCommand(3);
-    delay(300);
-  }
-
-  readmySerialCommand();
+  readSerialCommand();
 }

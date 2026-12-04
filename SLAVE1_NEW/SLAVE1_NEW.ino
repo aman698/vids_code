@@ -8,9 +8,8 @@ RF24 radio(9,10);
 #define RELAY1_PIN 5
 #define RELAY2_PIN 6
 
-const uint64_t MASTER_TO_S1  = 0xE6E6E6E6E6E6;
-const uint64_t S1_TO_S2      = 0xB3B4B5B6B7B8;
-const uint64_t ACK_TO_MASTER = 0xA1A2A3A4A5A6;
+// STAR: Slave-1 sirf apna address sunta hai
+const uint64_t MASTER_TO_S1 = 0xE6E6E6E6E6E6LL;
 
 struct Packet
 {
@@ -25,31 +24,6 @@ bool relayState = false;
 
 unsigned long blinkStart = 0;
 unsigned long lastBlink = 0;
-
-void sendACKtoMaster(int sourceID)
-{
-  Packet ack;
-
-  ack.cmd = 99;
-  ack.source = sourceID;
-
-  radio.stopListening();
-
-  radio.openWritingPipe(ACK_TO_MASTER);
-
-  radio.flush_tx();
-
-  bool ok = radio.write(&ack,sizeof(ack));
-  if(!ok){
-    Serial.println("ACK TO MASTER FAIL");
-  }
-
-  delay(5);
-
-  radio.openReadingPipe(0,MASTER_TO_S1);
-
-  radio.startListening();
-}
 
 void handleCommand(int cmd)
 {
@@ -89,63 +63,6 @@ void handleCommand(int cmd)
   }
 }
 
-void forwardToSlave2(int cmd)
-{
-  Packet data;
-
-  data.cmd = cmd;
-  data.source = 1;
-
-  radio.stopListening();
-
-  radio.openWritingPipe(S1_TO_S2);
-
-  radio.flush_tx();
-
-  bool ok = radio.write(&data, sizeof(data));
-  if(!ok){
-    Serial.println("SEND TO S2 FAIL");
-  }
-
-  radio.openReadingPipe(0, S1_TO_S2);
-
-  radio.startListening();
-
-  unsigned long t = millis();
-
-  while (millis() - t < 2000)
-  {
-    while (radio.available())
-    {
-      Packet ack2;
-
-      radio.read(&ack2, sizeof(ack2));
-
-      if (ack2.source == 2)
-      {
-        Serial.println("ACK Slave-2");
-
-        sendACKtoMaster(2);
-
-        radio.flush_rx();
-        radio.flush_tx();
-
-        radio.openReadingPipe(0, MASTER_TO_S1);
-
-        radio.startListening();
-
-        return;
-      }
-    }
-  }
-  Serial.println("Slave-2 ACK Timeout");
-  radio.flush_rx();
-  radio.flush_tx();
-  radio.openReadingPipe(0, MASTER_TO_S1);
-  radio.startListening();
-}
-
-
 void setup()
 {
   Serial.begin(115200);
@@ -179,30 +96,25 @@ void setup()
   radio.setPALevel(RF24_PA_HIGH);
   radio.setRetries(15, 15);
 
-  radio.openReadingPipe(0, MASTER_TO_S1);
+  radio.openReadingPipe(1, MASTER_TO_S1);
 
   radio.startListening();
+
+  delay(50);   // radio settle hone do
 
   Serial.println("SLAVE1 READY");
 }
 
 void loop()
 {
-  if (radio.available())
+  // ACK master ko NRF24 hardware khud bhejta hai (auto-ACK)
+  while (radio.available())
   {
     radio.read(&pkt, sizeof(pkt));
 
     Serial.println("CMD FROM MASTER");
 
     handleCommand(pkt.cmd);
-
-    delay(50);
-
-    forwardToSlave2(pkt.cmd);
-
-    delay(20);
-
-    sendACKtoMaster(1);
   }
 
   if (blinkActive)
@@ -223,6 +135,8 @@ void loop()
 
       digitalWrite(RELAY1_PIN, HIGH);
       digitalWrite(RELAY2_PIN, HIGH);
+
+      Serial.println("Blink Complete");
     }
   }
 }
