@@ -9,7 +9,7 @@ RF24 radio(9,10);
 #define RELAY2_PIN 6
 
 // STAR: Slave-1 sirf apna address sunta hai
-const uint64_t MASTER_TO_S1 = 0xE6E6E6E6E6E6LL;
+const uint64_t MASTER_TO_S1 = 0xE3E4E5E6E7E8LL;
 
 #define CMD_PING          0      // master ka connection check, relay ko nahi chhedna
 #define MASTER_TIMEOUT_MS 3500   // itni der master se kuch na mile = master lost

@@ -23,10 +23,11 @@ RF24 radio(9, 10);
 #define CMD_PING 0             // sirf connection check, slave relay ko nahi chhedta
 
 // NRF24 Addresses (STAR: har slave ka apna address)
-const uint64_t MASTER_TO_S1 = 0xE6E6E6E6E6E6LL;
+const uint64_t MASTER_TO_S1 = 0xE3E4E5E6E7E8LL;
 const uint64_t MASTER_TO_S2 = 0xB3B4B5B6B7B8LL;
 const uint64_t MASTER_TO_S3 = 0xC3C4C5C6C7C8LL;
 const uint64_t MASTER_TO_S4 = 0xD3D4D5D6D7D8LL;
+const uint64_t MASTER_TO_S5 = 0xF3F4F5F6F7F8LL;
 
 struct Packet
 {
@@ -48,6 +49,7 @@ Slave slaves[] =
   { MASTER_TO_S2, "S2", -1, 0 },
   { MASTER_TO_S3, "S3", -1, 0 },
   { MASTER_TO_S4, "S4", -1, 0 },
+  { MASTER_TO_S5, "S5", -1, 0 },
 };
 
 const byte SLAVE_COUNT = sizeof(slaves) / sizeof(slaves[0]);
