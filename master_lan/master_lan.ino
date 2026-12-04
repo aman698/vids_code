@@ -5,15 +5,28 @@
 
 RF24 radio(9, 10);
 
+// 1 = sirf ping test: commands band, har ping ka result print hoga
+// 0 = normal mode: commands chalenge, sirf CONN/DISC print hoga
+#define PING_TEST_MODE   1
+
 // Timing (milliseconds)
-#define SEND_ATTEMPTS    3     // ek slave ko fail hone pe kitni baar try karna hai
+#define SEND_ATTEMPTS    5     // command fail hone pe kitni baar try karna hai
+#define PING_ATTEMPTS    2     // ping fail hone pe kitni baar try karna hai (1 = raw link quality dekhne ke liye)
 #define RETRY_GAP_MS     20    // fail hone ke baad next try se pehle wait
-#define SLAVE_GAP_MS     10    // S1 aur S2 ko bhejne ke beech gap
+#define SLAVE_GAP_MS     10    // ek slave ke baad agle slave ko bhejne se pehle gap
 #define CMD_COOLDOWN_MS  100   // ek command poori hone ke baad agli se pehle gap
+
+// Connection check
+#define PING_INTERVAL_MS 1000  // har 1 second slaves ko check karo
+#define FAIL_LIMIT       3     // lagatar itne ping fail = slave disconnected
+
+#define CMD_PING 0             // sirf connection check, slave relay ko nahi chhedta
 
 // NRF24 Addresses (STAR: har slave ka apna address)
 const uint64_t MASTER_TO_S1 = 0xE6E6E6E6E6E6LL;
 const uint64_t MASTER_TO_S2 = 0xB3B4B5B6B7B8LL;
+const uint64_t MASTER_TO_S3 = 0xC3C4C5C6C7C8LL;
+const uint64_t MASTER_TO_S4 = 0xD3D4D5D6D7D8LL;
 
 struct Packet
 {
@@ -21,10 +34,35 @@ struct Packet
   int32_t source;
 };
 
+struct Slave
+{
+  uint64_t address;
+  const char *name;
+  int8_t connected;   // -1 = abhi pata nahi, 0 = disconnected, 1 = connected
+  byte failCount;     // lagatar kitne ping fail hue
+};
+
+Slave slaves[] =
+{
+  { MASTER_TO_S1, "S1", -1, 0 },
+  { MASTER_TO_S2, "S2", -1, 0 },
+  { MASTER_TO_S3, "S3", -1, 0 },
+  { MASTER_TO_S4, "S4", -1, 0 },
+};
+
+const byte SLAVE_COUNT = sizeof(slaves) / sizeof(slaves[0]);
+
 Packet txPacket;
+
+// Har packet mein alag number, taaki do packet kabhi bilkul same na hon.
+// NRF24 same PID + same data wale packet ko duplicate maan ke chhod deta hai
+// (ACK phir bhi bhej deta hai), 4 slaves pe ye har round mein hota tha.
+uint32_t packetCounter = 0;
 
 char rxBuf[50];
 byte indexPos = 0;
+
+unsigned long lastPingTime = 0;
 
 // ==================================================
 void clearBuffer()
@@ -33,13 +71,26 @@ void clearBuffer()
   indexPos = 0;
 }
 
+// Prints: |TAG|NAME|   e.g. |ACK|S1|  |CONN|S2|
+void printStatus(const char *tag, const char *name)
+{
+  Serial.print('|');
+  Serial.print(tag);
+  Serial.print('|');
+  Serial.print(name);
+  Serial.println('|');
+}
+
 // Ek slave ko packet bhejo.
 // true = slave ne receive kiya (NRF24 hardware auto-ACK)
-bool sendToSlave(uint64_t address)
+bool sendToSlave(byte i, int cmd, byte attempts)
 {
-  radio.openWritingPipe(address);
+  txPacket.cmd = cmd;
+  txPacket.source = (int32_t)packetCounter++;   // packet number (slave isse use nahi karta)
 
-  for (byte attempt = 0; attempt < SEND_ATTEMPTS; attempt++)
+  radio.openWritingPipe(slaves[i].address);
+
+  for (byte attempt = 0; attempt < attempts; attempt++)
   {
     radio.flush_tx();
 
@@ -48,26 +99,98 @@ bool sendToSlave(uint64_t address)
       return true;
     }
 
-    delay(RETRY_GAP_MS);
+    if (attempt + 1 < attempts)
+    {
+      delay(RETRY_GAP_MS);
+    }
   }
 
   return false;
 }
 
+// Slave ka connection state update karo, change hone pe hi print karo
+void updateStatus(byte i, bool ok)
+{
+  if (ok)
+  {
+    slaves[i].failCount = 0;
+
+    if (slaves[i].connected != 1)
+    {
+      slaves[i].connected = 1;
+      printStatus("CONN", slaves[i].name);
+    }
+  }
+  else
+  {
+    if (slaves[i].failCount < FAIL_LIMIT)
+    {
+      slaves[i].failCount++;
+    }
+
+    if (slaves[i].failCount >= FAIL_LIMIT && slaves[i].connected != 0)
+    {
+      slaves[i].connected = 0;
+      printStatus("DISC", slaves[i].name);
+    }
+  }
+}
+
+// Har slave ko ping bhejo (relay pe koi asar nahi)
+void pingSlaves()
+{
+  for (byte i = 0; i < SLAVE_COUNT; i++)
+  {
+    if (i > 0)
+    {
+      delay(SLAVE_GAP_MS);
+    }
+
+    bool ok = sendToSlave(i, CMD_PING, PING_ATTEMPTS);
+
+    if (PING_TEST_MODE)
+    {
+      // Prints: |PING|S1|OK|  ya  |PING|S1|FAIL|
+      Serial.print("|PING|");
+      Serial.print(slaves[i].name);
+      Serial.println(ok ? "|OK|" : "|FAIL|");
+    }
+
+    updateStatus(i, ok);
+  }
+}
+
 void sendCommand(int cmd)
 {
-  txPacket.cmd = cmd;
-  txPacket.source = 0;
+  bool ack[SLAVE_COUNT];
+  bool anyAck = false;
 
-  bool ackS1 = sendToSlave(MASTER_TO_S1);
+  for (byte i = 0; i < SLAVE_COUNT; i++)
+  {
+    if (i > 0)
+    {
+      delay(SLAVE_GAP_MS);
+    }
 
-  delay(SLAVE_GAP_MS);
+    ack[i] = sendToSlave(i, cmd, SEND_ATTEMPTS);
 
-  bool ackS2 = sendToSlave(MASTER_TO_S2);
+    if (ack[i])
+    {
+      anyAck = true;
+    }
+  }
 
-  Serial.println((ackS1 || ackS2) ? "|TX|OK|" : "|TX|FAIL|");
-  Serial.println(ackS1 ? "|ACK|S1|" : "|MISS|S1|");
-  Serial.println(ackS2 ? "|ACK|S2|" : "|MISS|S2|");
+  Serial.println(anyAck ? "|TX|OK|" : "|TX|FAIL|");
+
+  for (byte i = 0; i < SLAVE_COUNT; i++)
+  {
+    printStatus(ack[i] ? "ACK" : "MISS", slaves[i].name);
+  }
+
+  for (byte i = 0; i < SLAVE_COUNT; i++)
+  {
+    updateStatus(i, ack[i]);
+  }
 
   delay(CMD_COOLDOWN_MS);
 }
@@ -150,10 +273,25 @@ void setup()
   clearBuffer();
 
   Serial.println("|MASTER|READY|");
+
+  if (PING_TEST_MODE)
+  {
+    Serial.println("|PING|TEST|MODE|");
+  }
 }
 
 // ==================================================
 void loop()
 {
-  readSerialCommand();
+  if (!PING_TEST_MODE)
+  {
+    readSerialCommand();
+  }
+
+  // Har PING_INTERVAL_MS pe slaves check karo
+  if (millis() - lastPingTime >= PING_INTERVAL_MS)
+  {
+    lastPingTime = millis();
+    pingSlaves();
+  }
 }

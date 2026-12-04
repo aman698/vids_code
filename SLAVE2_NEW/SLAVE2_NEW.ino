@@ -11,6 +11,12 @@ RF24 radio(9,10);
 // STAR: Slave-2 sirf apna address sunta hai (direct master se)
 const uint64_t MASTER_TO_S2 = 0xB3B4B5B6B7B8LL;
 
+#define CMD_PING          0      // master ka connection check, relay ko nahi chhedna
+#define MASTER_TIMEOUT_MS 3500   // itni der master se kuch na mile = master lost
+
+unsigned long lastMasterSeen = 0;
+bool masterConnected = false;
+
 struct Packet
 {
   int32_t cmd;
@@ -112,9 +118,28 @@ void loop()
   {
     radio.read(&pkt, sizeof(pkt));
 
+    lastMasterSeen = millis();
+
+    if (!masterConnected)
+    {
+      masterConnected = true;
+      Serial.println("MASTER CONNECTED");
+    }
+
+    if (pkt.cmd == CMD_PING)
+    {
+      continue;   // sirf ping tha, relay ko kuch nahi karna
+    }
+
     Serial.println("CMD FROM MASTER");
 
     handleCommand(pkt.cmd);
+  }
+
+  if (masterConnected && millis() - lastMasterSeen >= MASTER_TIMEOUT_MS)
+  {
+    masterConnected = false;
+    Serial.println("MASTER LOST");
   }
 
   if (blinkActive)
