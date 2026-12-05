@@ -24,7 +24,9 @@ RF24 radio(9, 10);
 #define MODE  MODE_COMMAND
 
 // Timing (milliseconds)
-#define SEND_ATTEMPTS    5     // command fail hone pe kitni baar try karna hai
+#define SEND_ATTEMPTS    2     // ek packet radio pe kitni baar try karna hai
+#define CONFIRM_ATTEMPTS 3     // slave confirm na kare to command kitni baar dobara bhejni hai
+#define CONFIRM_DELAY_MS 20    // command ke baad slave ko chalane ka time, phir status poochho
 #define PING_ATTEMPTS    2     // ping fail hone pe kitni baar try karna hai (1 = raw link quality dekhne ke liye)
 #define RETRY_GAP_MS     20    // fail hone ke baad next try se pehle wait
 #define SLAVE_GAP_MS     10    // ek slave ke baad agle slave ko bhejne se pehle gap
@@ -46,8 +48,18 @@ const uint64_t MASTER_TO_S5 = 0xF3F4F5F6F7F8LL;
 struct Packet
 {
   int32_t cmd;
-  int32_t source;
+  int32_t source;   // packet number
 };
+
+// Slave har ACK ke saath ye status wapas bhejta hai
+struct Status
+{
+  int32_t lastCmd;   // aakhri command jo slave ne chalayi
+  int32_t lastSeq;   // us command ka packet number
+};
+
+Status reply;              // aakhri ACK ke saath aaya slave ka status
+bool replyValid = false;   // true = aakhri ACK ke saath status aaya
 
 struct Slave
 {
@@ -98,20 +110,30 @@ void printStatus(const char *tag, const char *name)
 }
 
 // Ek slave ko packet bhejo.
-// true = slave ne receive kiya (NRF24 hardware auto-ACK)
+// true = slave ke RADIO ne receive kiya (hardware ACK).
+// ACK ke saath slave ka status aaye to wo 'reply' mein milta hai.
 bool sendToSlave(byte i, int cmd, byte attempts)
 {
   txPacket.cmd = cmd;
-  txPacket.source = (int32_t)packetCounter++;   // packet number (slave isse use nahi karta)
+  txPacket.source = (int32_t)packetCounter++;   // har packet ka alag number
+
+  replyValid = false;
 
   radio.openWritingPipe(slaves[i].address);
 
   for (byte attempt = 0; attempt < attempts; attempt++)
   {
     radio.flush_tx();
+    radio.flush_rx();   // purana status hatao
 
     if (radio.write(&txPacket, sizeof(txPacket)))
     {
+      if (radio.available())
+      {
+        radio.read(&reply, sizeof(reply));
+        replyValid = true;
+      }
+
       return true;
     }
 
@@ -176,6 +198,37 @@ void pingSlaves()
   }
 }
 
+// Command bhejo aur confirm karo ki slave ne use SACH MEIN chalaya.
+// Sirf radio ka ACK kaafi nahi: slave ka Arduino reset/hang ho to bhi
+// radio ACK bhej deta hai. Isliye command ke baad status poochhte hain.
+bool sendAndConfirm(byte i, int cmd)
+{
+  for (byte t = 0; t < CONFIRM_ATTEMPTS; t++)
+  {
+    if (t > 0)
+    {
+      delay(RETRY_GAP_MS);
+    }
+
+    if (!sendToSlave(i, cmd, SEND_ATTEMPTS))
+    {
+      continue;   // radio tak hi nahi pahunchi, dobara bhejo
+    }
+
+    int32_t sentSeq = txPacket.source;
+
+    delay(CONFIRM_DELAY_MS);   // slave ko command chalane ka time
+
+    // Status poochho: slave batayega usne aakhri kaunsi command chalayi
+    if (sendToSlave(i, CMD_PING, SEND_ATTEMPTS) && replyValid && reply.lastSeq == sentSeq)
+    {
+      return true;   // slave ne confirm kiya
+    }
+  }
+
+  return false;
+}
+
 void sendCommand(int cmd)
 {
   bool ack[SLAVE_COUNT];
@@ -188,7 +241,7 @@ void sendCommand(int cmd)
       delay(SLAVE_GAP_MS);
     }
 
-    ack[i] = sendToSlave(i, cmd, SEND_ATTEMPTS);
+    ack[i] = sendAndConfirm(i, cmd);
 
     if (ack[i])
     {
@@ -278,6 +331,7 @@ void setup()
   radio.flush_rx();
 
   radio.enableDynamicPayloads();
+  radio.enableAckPayload();      // ACK ke saath slave ka status lene ke liye
   radio.setAutoAck(true);
 
   radio.setChannel(108);
@@ -287,6 +341,11 @@ void setup()
 
   // Master sirf bhejta hai, isliye hamesha TX mode
   radio.stopListening();
+
+  // Packet number random se shuru, taaki master restart ke baad
+  // slave ke paas pada purana number galti se match na ho jaye
+  randomSeed(analogRead(A0) ^ micros());
+  packetCounter = random(1, 0x7FFFFFFFL);
 
   delay(50);   // radio settle hone do
 
