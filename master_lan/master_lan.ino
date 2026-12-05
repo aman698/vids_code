@@ -7,7 +7,7 @@
 #define SOFT_RX 2    // Arduino receives on D2
 #define SOFT_TX 3    // Arduino transmits on D3
 
-#define LAN_BAUD 115200   // LAN module (D2/D3) ka baud rate
+#define LAN_BAUD 9600     // LAN module (D2/D3) ka baud rate - LAN module ki setting mein bhi yahi hona chahiye
 
 SoftwareSerial mySerial(SOFT_RX, SOFT_TX);
 
@@ -31,6 +31,7 @@ RF24 radio(9, 10);
 #define RETRY_GAP_MS     20    // fail hone ke baad next try se pehle wait
 #define SLAVE_GAP_MS     10    // ek slave ke baad agle slave ko bhejne se pehle gap
 #define CMD_COOLDOWN_MS  100   // ek command poori hone ke baad agli se pehle gap
+#define CMD_TIMEOUT_MS   200   // itni der koi naya byte na aaye to adhoori command hata do
 
 // Connection check
 #define PING_INTERVAL_MS 1000  // har 1 second slaves ko check karo
@@ -89,6 +90,7 @@ uint32_t packetCounter = 0;
 
 char rxBuf[50];
 byte indexPos = 0;
+unsigned long lastCharTime = 0;   // aakhri byte kab aaya
 
 unsigned long lastPingTime = 0;
 
@@ -271,11 +273,22 @@ void sendCommand(int cmd)
 // ==================================================
 void readmySerialCommand()
 {
+  // Buffer mein adhoori ya kharab command padi hai aur CMD_TIMEOUT_MS se
+  // kuch nahi aaya: use hata do, warna wo agli command se jud ke galat
+  // command bana deti hai (jaise "|C|6" + "|C|4|12|" = ON chal jana)
+  if (indexPos > 0 && millis() - lastCharTime >= CMD_TIMEOUT_MS)
+  {
+    mySerial.println("|CMD|ERROR|");   // command samajh nahi aayi, dobara bhejo
+    clearBuffer();
+  }
+
   while (mySerial.available())
   {
     char c = mySerial.read();
 
-    if (c == '\r' || c == '\n' || c == '\0')
+    lastCharTime = millis();
+
+    if (c == '\r' || c == '\n' || c == '\0' || c == ' ')
     {
       continue;
     }
